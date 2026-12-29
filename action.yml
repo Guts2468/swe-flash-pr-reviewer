@@ -65,8 +65,12 @@ runs:
       if: inputs.devin-cli-path == 'devin'
       shell: bash
       run: |
-        curl -fsSL https://cli.devin.ai/install.sh | bash
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        cd "$RUNNER_TEMP"
+        curl -fsSL https://static.devin.ai/cli/3000.18.13/devin-3000.18.13-x86_64-unknown-linux.tar.gz -o devin.tar.gz
+        echo "1edcb419fd3b1327624c2458d7d08db653a7619a6b57831076a7fe6c89f3589d  devin.tar.gz" | sha256sum -c -
+        mkdir reviewer-cli
+        tar xzf devin.tar.gz -C reviewer-cli
+        echo "$RUNNER_TEMP/reviewer-cli/bin" >> "$GITHUB_PATH"
 
     - name: Run reviewer
       shell: bash

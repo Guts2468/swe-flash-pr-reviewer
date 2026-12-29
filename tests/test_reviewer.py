@@ -99,7 +99,7 @@ class ReviewTests(unittest.TestCase):
         args, kwargs = popen.call_args
         self.assertEqual(args[0][0:2], ["devin", "acp"])
         self.assertIn("--agent-type", args[0])
-        self.assertEqual(args[0][args[0].index("--agent-type") + 1], "review")
+        self.assertEqual(args[0][args[0].index("--agent-type") + 1], "summarizer")
         self.assertEqual(kwargs["env"]["DEVIN_MODEL"], "swe-2-flash-medium")
         self.assertEqual(kwargs["env"]["WINDSURF_API_KEY"], "test")
 

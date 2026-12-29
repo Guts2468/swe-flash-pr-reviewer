@@ -113,7 +113,7 @@ def build_evidence(
 
 
 def parse_model_output(raw: str) -> dict[str, Any]:
-    text = raw.strip()
+    text = raw.rsplit("</think>", 1)[-1].strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
@@ -269,7 +269,6 @@ class AcpClient:
         self.env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR") if k in os.environ}
         self.env["WINDSURF_API_KEY"] = self.api_key
         self.env["DEVIN_MODEL"] = self.model
-        self.env["DEVIN_PERMISSION_MODE"] = "ask"
         self.env["DEVIN_CLI_DISABLE_MCP"] = "1"
 
     def _read_message(self, stream: Any) -> dict[str, Any] | None:
@@ -289,7 +288,7 @@ class AcpClient:
             raise ReviewerError("WINDSURF_API_KEY is required")
         with tempfile.TemporaryDirectory(prefix="swe-flash-review-") as workdir:
             proc = subprocess.Popen(
-                self.command + ["--agent-type", "review", "--process-model", "in-process"],
+                self.command + ["--agent-type", "summarizer", "--model", self.model, "--process-model", "in-process"],
                 cwd=workdir,
                 env=self.env,
                 stdin=subprocess.PIPE,
@@ -308,8 +307,6 @@ class AcpClient:
             for request in requests:
                 stdin.write(json.dumps(request) + "\n")
                 stdin.flush()
-            session_id = None
-            for request in requests:
                 msg = self._read_message(stdout)
                 while msg and "id" not in msg:
                     msg = self._read_message(stdout)
@@ -373,7 +370,7 @@ def github_app_token(app_id: str, private_key: str, installation_id: str) -> str
     app_jwt = jwt.encode({"iat": now - 60, "exp": now + 540, "iss": app_id}, private_key, algorithm="RS256")
     req = urllib.request.Request(
         f"https://api.github.com/app/installations/{installation_id}/access_tokens",
-        data=b"{}",
+        data=json.dumps({"repositories": [os.environ["GITHUB_REPOSITORY"].split("/")[1]]}).encode(),
         method="POST",
         headers={
             "Authorization": f"Bearer {app_jwt}",
@@ -416,8 +413,10 @@ def run(args: argparse.Namespace) -> int:
         raise ReviewerError("GitHub token is required")
 
     gh = GitHubClient(token, repo)
-    if args.pr:
+    if args.pr or event.get("workflow_run"):
         pull = gh.get(f"/repos/{repo}/pulls/{pr_number}")
+        if pull.get("state") != "open" or (head_sha and head_sha != pull["head"]["sha"]):
+            return 0
         head_sha = str(pull.get("head", {}).get("sha") or head_sha)
     files = gh.paginate(f"/repos/{repo}/pulls/{pr_number}/files")
     check_runs = gh.paginate(f"/repos/{repo}/commits/{head_sha}/check-runs") if args.include_ci else []
@@ -444,14 +443,16 @@ def run(args: argparse.Namespace) -> int:
         max_chars=args.max_context_chars,
         max_files=args.max_files,
     )
-    prompt = f"""You are a read-only PR reviewer. Review only the supplied PR diff and directly related CI failures. Do not edit files, run commands, approve, request changes, or merge.
+    prompt = f"""Summarize the following complete inline evidence as one JSON object. The workspace is empty. You have no tools or subagents. Never request additional evidence or output tool calls. If evidence is insufficient return NEEDS HUMAN REVIEW in the required JSON schema. Review only the supplied PR diff and directly related CI failures. Do not edit files, run commands, approve, request changes, or merge.
 
 Return ONLY a JSON object with this exact shape:
 {{"verdict":"NO BLOCKERS FOUND|NEEDS HUMAN REVIEW|NOT READY","summary":"...","findings":[{{"severity":"critical|high|medium|low|info","file":"path","line":1,"title":"...","evidence":"...","recommendation":"..."}}]}}
 
 Prioritize correctness/regressions, security/sensitive data, logic/edge cases, performance/reliability, and meaningful missing tests. Avoid cosmetic or speculative findings. Every finding needs file and line evidence from the supplied diff.
 
-{evidence}"""
+{evidence}
+
+End of supplied data. Output the JSON object now. No tools, commentary or XML."""
     raw = AcpClient([args.devin_bin, "acp"], args.model, args.cwd, args.timeout).review(prompt)
     parsed = parse_model_output(raw)
     verdict = parsed["verdict"]
