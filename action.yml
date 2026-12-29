@@ -1,0 +1,86 @@
+name: SWE-2 Flash PR Reviewer
+description: Posts advisory summary-only PR reviews using Devin CLI ACP and SWE-2 Flash.
+author: Guts2468
+branding:
+  icon: eye
+  color: blue
+
+inputs:
+  github-token:
+    description: GitHub token or GitHub App installation token.
+    required: false
+  windsurf-api-key:
+    description: Cognition/Windsurf API key for Devin CLI ACP.
+    required: true
+  app-id:
+    description: GitHub App ID.
+    required: false
+    default: ""
+  installation-id:
+    description: GitHub App installation ID.
+    required: false
+    default: ""
+  app-private-key:
+    description: GitHub App private key PEM.
+    required: false
+    default: ""
+  model:
+    description: Devin model ID or fuzzy name.
+    required: false
+    default: swe-2-flash-medium
+  timeout-seconds:
+    description: Maximum seconds for the ACP review.
+    required: false
+    default: "600"
+  max-context-chars:
+    description: Maximum characters of PR evidence sent to the model.
+    required: false
+    default: "90000"
+  max-files:
+    description: Maximum changed file records included.
+    required: false
+    default: "40"
+  include-ci:
+    description: Include CI check-run failures in the review.
+    required: false
+    default: "true"
+  devin-cli-path:
+    description: Path to the Devin CLI binary.
+    required: false
+    default: devin
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install dependencies
+      shell: bash
+      run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]==2.10.1'
+
+    - name: Install Devin CLI
+      if: inputs.devin-cli-path == 'devin'
+      shell: bash
+      run: |
+        curl -fsSL https://cli.devin.ai/install.sh | bash
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Run reviewer
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        WINDSURF_API_KEY: ${{ inputs.windsurf-api-key }}
+        SWE_REVIEW_APP_ID: ${{ inputs.app-id }}
+        SWE_REVIEW_INSTALLATION_ID: ${{ inputs.installation-id }}
+        SWE_REVIEW_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        SWE_REVIEW_MODEL: ${{ inputs.model }}
+        SWE_REVIEW_TIMEOUT: ${{ inputs.timeout-seconds }}
+        SWE_REVIEW_MAX_CONTEXT_CHARS: ${{ inputs.max-context-chars }}
+        SWE_REVIEW_MAX_FILES: ${{ inputs.max-files }}
+        SWE_REVIEW_INCLUDE_CI: ${{ inputs.include-ci }}
+        DEVIN_CLI: ${{ inputs.devin-cli-path == 'devin' && 'devin' || inputs.devin-cli-path }}
+        SWE_REVIEW_DEVIN_BIN: ${{ inputs.devin-cli-path }}
+      run: python "${{ github.action_path }}/scripts/reviewer.py"
